@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# CovenantIQ pre-commit gate: enforce the repo's git rules automatically (install: git config core.hooksPath .githooks)
+set -u
+fail=0
+staged=$(git diff --cached --name-only --diff-filter=ACM)
+[ -z "$staged" ] && exit 0
+
+# 1. Never commit env files (only .env.example is allowed)
+if echo "$staged" | grep -qE '(^|/)\.env($|\.)' && echo "$staged" | grep -E '(^|/)\.env($|\.)' | grep -vq '\.env\.example$'; then
+  echo "BLOCKED: .env file staged - secrets stay local."; fail=1
+fi
+
+# 2. Secret scan on added lines (real key shapes, not documentation mentions)
+if git diff --cached -U0 | grep -E '^\+' | grep -qE 'sk-ant-api[0-9]{2}-[A-Za-z0-9_-]{20,}|sk-proj-[A-Za-z0-9_-]{20,}|sk-lf-[0-9a-f-]{20,}|pk-lf-[0-9a-f-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|BEGIN [A-Z ]*PRIVATE KEY'; then
+  echo "BLOCKED: possible API key / private key in staged changes."; fail=1
+fi
+
+# 3. No runtime bloat (rebuilt by `python -m pipelines.seed`)
+if echo "$staged" | grep -qE '\.db$|\.db-|\.sqlite|\.parquet$|_delta_log/|(^|/)qdrant/|node_modules/|\.next/|mlruns/'; then
+  echo "BLOCKED: generated runtime data staged (db/parquet/delta/qdrant/node_modules)."; fail=1
+fi
+
+# 4. Lint staged Python files
+py=$(echo "$staged" | grep -E '\.py$' || true)
+if [ -n "$py" ]; then
+  RUFF=.venv/Scripts/ruff; [ -x "$RUFF" ] || RUFF=.venv/bin/ruff; [ -x "$RUFF" ] || RUFF=ruff
+  $RUFF check $py --quiet || { echo "BLOCKED: ruff failed."; fail=1; }
+fi
+
+[ $fail -eq 0 ] && echo "pre-commit: secrets, bloat and lint checks passed."
+exit $fail
