@@ -144,7 +144,7 @@ async def guard_and_router(state: CovenantIQState) -> dict:
     reset = {"retry_count": 0, "retrieved_chunks": [], "sql_results": [], "math_results": {}, "draft_answer": "",
              "citations": [], "hitl_payload": None, "hitl_decision": None, "grounding_verdict": "",
              "grounding_feedback": "", "final_answer": "", "target_borrower_ids": [], "needs_hitl": False}
-    with lf.span("guard_and_router", trace_id=state.get("trace_id"), input={"query": q[:500]}):
+    with lf.span("guard_and_router", trace_id=state.get("trace_id"), input={"query": scrub_for_egress(q[:500])}):
         inj = detect_prompt_injection(q)
         if inj["flagged"]:
             db.audit(user, "chat.blocked.prompt_injection", "chat", {"score": inj["score"]}, state.get("trace_id"))
@@ -153,13 +153,13 @@ async def guard_and_router(state: CovenantIQState) -> dict:
                                                                         f"(risk {inj['score']}); request refused.",
                                         _ms(t0))}
         if _UNAVAILABLE.search(q):
-            db.audit(user, "chat.abstain.out_of_scope", "chat", {"query": q[:200]}, state.get("trace_id"))
+            db.audit(user, "chat.abstain.out_of_scope", "chat", {"query": scrub_for_egress(q[:200])}, state.get("trace_id"))
             return {**reset, "intent": "BLOCKED", "final_answer": OUT_OF_SCOPE_ANSWER, "grounding_verdict": "PASS",
                     "trajectory": _step("guard_and_router", "done", "Requested period/fact is not in governed sources "
                                         "- abstained instead of guessing (hallucination guard).", _ms(t0))}
         all_desks = {"ENERGY_INFRA", "TRANSPORT_SUPPLY", "HEALTHCARE_LIFE_SCI", "TECH_SEMICONDUCTORS"}
         if _CROSS_DESK.search(q) and not all_desks.issubset(set(user.allowed_desks)):
-            db.audit(user, "chat.blocked.cross_desk_aggregation", "chat", {"query": q[:200]}, state.get("trace_id"))
+            db.audit(user, "chat.blocked.cross_desk_aggregation", "chat", {"query": scrub_for_egress(q[:200])}, state.get("trace_id"))
             return {**reset, "intent": "BLOCKED", "final_answer": CROSS_DESK_REFUSAL, "grounding_verdict": "BLOCKED",
                     "trajectory": _step("guard_and_router", "blocked", "Cross-desk aggregation requested outside "
                                         "entitlements - blocked (aggregation-oracle defence).", _ms(t0))}
