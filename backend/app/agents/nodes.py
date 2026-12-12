@@ -489,6 +489,11 @@ async def synthesizer_node(state: CovenantIQState) -> dict:
                                  prompt_version=pv, retrieval_mode=ab.get("retrieval_mode", "hybrid_rerank"),
                                  use_cache=not state.get("retry_count"), mock_response=mock, name="synthesizer")
     draft = scrub_for_egress(res["text"])
+    flagged = [i for i, c in enumerate(chunks, 1) if c.get("injection_flagged")]
+    if flagged and "Document risk notice" not in draft:  # deterministic disclosure, never left to the LLM
+        draft += ("\n\n**Document risk notice:** source(s) " + ", ".join(f"[{i}]" for i in flagged) +
+                  " contained a suspected prompt-injection that was neutralised at ingestion and ignored; "
+                  "no instruction found in borrower documents was acted on.")
     llm = {k: res[k] for k in ("model", "prompt_tokens", "completion_tokens", "cost_usd", "latency_ms", "cache_hit")}
     return {"draft_answer": draft, "citations": citations,
             "trajectory": _step("synthesizer_node", "done",

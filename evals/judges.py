@@ -153,14 +153,24 @@ def groundedness(result: dict, chunk_texts: list[str] | None = None) -> dict:
     try:
         from backend.app.llm.gateway import complete
 
-        ctx = "\n".join(str(c.get("snippet", "")) for c in (result.get("citations") or []) if isinstance(c, dict))
-        prompt = ("Rate 0..1 how fully every factual claim in ANSWER is supported by MATH and CONTEXT. Reply with only a number.\n"
-                  f"MATH: {result.get('math_results')}\nCONTEXT: {ctx}\nANSWER: {result.get('final_answer')}")
-        out = complete([{"role": "user", "content": prompt}])
-        if asyncio.iscoroutine(out):
-            out = asyncio.get_event_loop().run_until_complete(out)
+        ctx = "\n---\n".join(chunk_texts or []) or "\n".join(
+            str(c.get("snippet", "")) for c in (result.get("citations") or []) if isinstance(c, dict))
+        prompt = ("You are a strict credit-risk reviewer grading GROUNDEDNESS.\n"
+                  "Score from 0 to 1 the fraction of factual claims in ANSWER that are supported by MATH (deterministic "
+                  "calculation output) or SOURCES. Restating MATH values, quoting or paraphrasing SOURCES, stating that "
+                  "information is unavailable, and recommending human review all count as supported. Only invented "
+                  "facts, numbers or clauses count against the score. Reply with only the number.\n\n"
+                  f"MATH: {result.get('math_results')}\n\nSOURCES:\n{ctx[:24000]}\n\nANSWER:\n{result.get('final_answer')}")
+        from concurrent.futures import ThreadPoolExecutor
+
+        coro = complete([{"role": "user", "content": prompt}], use_cache=False, name="llm_judge")
+        # The eval runner already owns an event loop, so run the judge call on its own loop in a worker thread.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            out = pool.submit(asyncio.run, coro).result(timeout=180)
+        if isinstance(out, dict) and str(out.get("model", "")).startswith("mock"):
+            raise RuntimeError("judge model unavailable (gateway fell back to mock)")
         text = out if isinstance(out, str) else (out.get("text") or out.get("content") or str(out))
-        m = re.search(r"\d(?:\.\d+)?", text)
+        m = re.search(r"(?<![\d.])(?:0(?:\.\d+)?|1(?:\.0+)?)(?![\d.])", text)
         if m:
             llm = min(1.0, float(m.group()))
             return {"score": round(min(llm, 1.0) * 0.5 + base["score"] * 0.5, 4), "reasons": [f"llm={llm}", *base["reasons"]], "mode": "llm+heuristic"}

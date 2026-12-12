@@ -41,13 +41,24 @@ async def _run_one(question: str, persona_id: str, ab_config: dict | None) -> di
     return res
 
 
+def _chunk_texts(res: dict) -> list[str]:
+    """Full text of the chunks the agent actually retrieved, so the judge checks claims against real sources."""
+    try:
+        from backend.app.rag.retriever import get_retriever
+
+        chunks = get_retriever().chunks
+        return [str(chunks[c].get("text", "")) for c in (res.get("retrieved_chunk_ids") or []) if c in chunks]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 async def score_golden(case: dict, ab_config: dict | None = None) -> dict:
     res = await _run_one(case["question"], case["persona_id"], ab_config)
     ans = res.get("final_answer", "") or ""
     num = judges.numerical_accuracy(ans, case.get("expected_numbers", {}), res.get("math_results"))
     cit = judges.citation_precision(res, case.get("expected_citations", []))
     con = judges.contains_check(ans, case.get("must_contain", []))
-    grd = judges.groundedness(res)
+    grd = judges.groundedness(res, _chunk_texts(res))
     intent_ok = (not case.get("expected_intent")) or res.get("intent") == case["expected_intent"]
     ids = res.get("retrieved_chunk_ids") or []
     exp = case.get("expected_citations", [])
