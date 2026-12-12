@@ -1,0 +1,38 @@
+[
+  {
+    "entity_name": "KrasnoOptics",
+    "aliases": [
+      "Krasno Optics LLC",
+      "KrasnoOptics Ltd"
+    ],
+    "list_source": "OFAC SDN / Consolidated Screening List (synthetic)",
+    "entity_type": "Supplier",
+    "related_borrower_id": "BRW-004",
+    "relationship_tier": "Tier-2",
+    "status": "ACTIVE_HIT",
+    "listed_date": "2026-08-14",
+    "notes": "Optical components supplier to Aegis contract manufacturer; sanctions nexus under review."
+  },
+  {
+    "entity_name": "Baltic Meridian Trading",
+    "aliases": [],
+    "list_source": "EU Consolidated List (synthetic)",
+    "entity_type": "Distributor",
+    "related_borrower_id": null,
+    "relationship_tier": "Unrelated",
+    "status": "ACTIVE_HIT",
+    "listed_date": "2025-11-02",
+    "notes": "No portfolio relationship identified."
+  },
+  {
+    "entity_name": "Orlov Capital Partners",
+    "aliases": [],
+    "list_source": "OFAC SDN (synthetic)",
+    "entity_type": "Investor",
+    "related_borrower_id": null,
+    "relationship_tier": "Unrelated",
+    "status": "ACTIVE_HIT",
+    "listed_date": "2024-03-19",
+    "notes": "No portfolio relationship identified."
+  }
+]

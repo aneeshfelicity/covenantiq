@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "smbc-ai-sdk"
+version = "0.1.0"
+description = "Python SDK for the CovenantIQ governed credit API (synthetic-data portfolio prototype)"
+requires-python = ">=3.10"
+dependencies = ["httpx>=0.27", "pydantic>=2"]
+
+[tool.setuptools]
+packages = ["smbc_ai_sdk"]

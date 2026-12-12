@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "smbc-covenantiq": {
+      "command": "C:\\Users\\anees\\smbc-covenantiq\\.venv\\Scripts\\python.exe",
+      "args": ["-m", "mcp_server.server", "--stdio"],
+      "cwd": "C:\\Users\\anees\\smbc-covenantiq",
+      "env": { "COVENANTIQ_PERSONA": "maya", "LLM_MODE": "mock" }
+    }
+  }
+}

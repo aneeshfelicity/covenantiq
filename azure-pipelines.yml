@@ -1,0 +1,36 @@
+trigger: [main]
+pool: { vmImage: ubuntu-latest }
+variables:
+  LLM_MODE: mock
+  EMBEDDINGS: hash
+stages:
+  - stage: Test
+    jobs:
+      - job: pytest
+        steps:
+          - task: UsePythonVersion@0
+            inputs: { versionSpec: "3.11" }
+          - script: pip install -e ".[dev]" -e sdk && ruff check . && python -m pipelines.seed && pytest -q
+  - stage: EvalGate
+    dependsOn: Test
+    jobs:
+      - job: evals
+        steps:
+          - task: UsePythonVersion@0
+            inputs: { versionSpec: "3.11" }
+          - script: pip install -e ".[dev]" -e sdk && python -m pipelines.seed && python -m evals.runner --suite all && python -m evals.gate
+  - stage: DeployDatabricksBundle
+    dependsOn: EvalGate
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+      - job: bundle
+        steps:
+          - script: curl -fsSL https://raw.githubusercontent.com/databricks/setup-cli/main/install.sh | sh
+            displayName: Install Databricks CLI
+          - script: |
+              cd databricks
+              databricks bundle validate -t staging
+              databricks bundle deploy -t staging
+            env:
+              DATABRICKS_HOST: $(DATABRICKS_HOST)
+              DATABRICKS_TOKEN: $(DATABRICKS_TOKEN)

@@ -1,0 +1,58 @@
+[
+  {
+    "borrower_id": "BRW-001",
+    "total_debt_m": 680.0,
+    "cash_m": 42.0,
+    "ebitda_m": 142.0,
+    "cash_interest_m": 44.5,
+    "undrawn_revolver_m": 38.0,
+    "maintenance_capex_m": 20.0,
+    "scheduled_principal_m": 25.0,
+    "floating_debt_m": 400.0,
+    "fiscal_period": "Q3 FY2026",
+    "reporting_date": "2026-09-30",
+    "source": "compliance_certificate"
+  },
+  {
+    "borrower_id": "BRW-002",
+    "total_debt_m": 390.0,
+    "cash_m": 55.0,
+    "ebitda_m": 110.0,
+    "cash_interest_m": 24.0,
+    "undrawn_revolver_m": 65.0,
+    "maintenance_capex_m": 15.0,
+    "scheduled_principal_m": 20.0,
+    "floating_debt_m": 250.0,
+    "fiscal_period": "Q3 FY2026",
+    "reporting_date": "2026-09-30",
+    "source": "compliance_certificate"
+  },
+  {
+    "borrower_id": "BRW-003",
+    "total_debt_m": 720.0,
+    "cash_m": 115.0,
+    "ebitda_m": 156.0,
+    "cash_interest_m": 42.0,
+    "undrawn_revolver_m": 45.0,
+    "maintenance_capex_m": 22.0,
+    "scheduled_principal_m": 30.0,
+    "floating_debt_m": 500.0,
+    "fiscal_period": "Q3 FY2026",
+    "reporting_date": "2026-09-30",
+    "source": "compliance_certificate"
+  },
+  {
+    "borrower_id": "BRW-004",
+    "total_debt_m": 310.0,
+    "cash_m": 48.0,
+    "ebitda_m": 95.0,
+    "cash_interest_m": 29.2,
+    "undrawn_revolver_m": 40.0,
+    "maintenance_capex_m": 18.6,
+    "scheduled_principal_m": 30.0,
+    "floating_debt_m": 200.0,
+    "fiscal_period": "Q3 FY2026",
+    "reporting_date": "2026-09-30",
+    "source": "compliance_certificate"
+  }
+]

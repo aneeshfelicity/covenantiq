@@ -1,0 +1,32 @@
+[project]
+name = "smbc-covenantiq"
+version = "0.1.0"
+description = "Governed multi-agent corporate credit & regulatory covenant intelligence workbench (portfolio prototype, synthetic data)"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115", "uvicorn[standard]", "pydantic>=2.7", "pydantic-settings", "sse-starlette", "python-multipart",
+  "langgraph>=0.4", "langgraph-checkpoint-sqlite", "aiosqlite", "litellm",
+  "deltalake", "duckdb", "pyarrow", "pandas",
+  "qdrant-client", "fastembed", "rank-bm25",
+  "mlflow>=3", "langfuse", "fastmcp", "pyjwt", "httpx", "python-dotenv",
+]
+[project.optional-dependencies]
+dev = ["pytest", "pytest-asyncio", "ruff"]
+
+[tool.pytest.ini_options]
+pythonpath = [".", "sdk"]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+builtins = ["spark", "dbutils", "display"]  # Databricks notebook runtime globals
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+ignore = ["E701", "E702", "E731"]
+
+[tool.ruff.lint.per-file-ignores]
+"databricks/notebooks/*" = ["E402"]
+"backend/app/rag/retriever.py" = ["E402"]
