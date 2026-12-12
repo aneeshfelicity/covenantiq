@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from backend.app.config import settings
 from backend.app.db import sqlite as db
 from backend.app.security.auth import (
     PERSONAS,
@@ -27,6 +28,9 @@ def personas() -> list[dict]:
 
 @router.post("/switch-persona")
 def switch_persona(body: SwitchPersona) -> dict:
+    # Unauthenticated by design: simulates an Entra ID login for the LOCAL demo only. Hidden in any other mode.
+    if settings.deployment_mode != "local":
+        raise HTTPException(404, "Not Found")
     pid = body.persona_id.lower().strip()
     if pid not in PERSONAS:
         raise HTTPException(404, "Unknown persona.")

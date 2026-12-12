@@ -61,7 +61,7 @@ def user_for_persona(pid: str) -> UserContext:
 
 
 def _secret() -> str:
-    return getattr(settings, "jwt_secret", None) or "dev-only-change-me-covenantiq-hs256-secret"
+    return settings.jwt_secret  # single source; config refuses a dev secret outside local mode
 
 
 def issue_token(pid: str, ttl_s: int = TOKEN_TTL_S) -> str:
@@ -75,12 +75,15 @@ def issue_token(pid: str, ttl_s: int = TOKEN_TTL_S) -> str:
 
 
 def decode_token(token: str) -> UserContext:
-    claims = jwt.decode(token, _secret(), algorithms=[ALGO])
-    roles = claims.get("roles") or []
-    desks = [d for d in (claims.get("allowed_desks") or []) if d in ALL_DESKS]
-    return UserContext(user_id=claims["sub"], name=claims.get("name", ""), role=roles[0] if roles else "NONE",
-                       allowed_desks=desks, can_approve_hitl=bool(claims.get("can_approve_hitl")),
-                       persona_id=claims.get("persona_id", ""))
+    """Verify signature + exp/sub, then rebuild the user from the persona registry: entitlement claims in the token
+    must match PERSONAS exactly, so a token can never grant more than its persona definition."""
+    claims = jwt.decode(token, _secret(), algorithms=[ALGO], options={"require": ["exp", "sub"]})
+    pid = claims.get("persona_id", "")
+    p = PERSONAS.get(pid)
+    if p is None or (claims["sub"], claims.get("roles"), claims.get("allowed_desks"), claims.get("can_approve_hitl")) \
+            != (p.user_id, [p.role], list(p.allowed_desks), p.can_approve_hitl):
+        raise jwt.InvalidTokenError("Token claims do not match the persona definition.")
+    return user_for_persona(pid)
 
 
 _bearer = HTTPBearer(auto_error=False)
