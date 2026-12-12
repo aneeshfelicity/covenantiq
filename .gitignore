@@ -39,3 +39,6 @@ Thumbs.db
 .idea/
 *.log
 tmp/
+
+# SQLite WAL/shared-memory side files
+data/*.db-*
