@@ -28,6 +28,7 @@ LAYERS = {
 QUERYABLE = LAYERS["silver"] + LAYERS["gold"]
 VIEW_ALIASES = {"v_gold_status": "gold_borrower_covenant_status", "v_borrowers": "silver_borrower_master",
                 "v_financials": "silver_borrower_financials", "v_covenant_rules": "silver_covenant_rules"}
+QUERY_TIMEOUT_S = 10.0
 WITHHELD = re.compile(r"^raw_")
 MASKED_HINT = re.compile(r"(_masked|_redacted)$")
 
@@ -162,6 +163,8 @@ def _connect_for(user: Any):
         except Exception:
             pass
     con.execute("SET enable_external_access=false")
+    con.execute("SET memory_limit='512MB'")  # resource caps against runaway analyst SQL
+    con.execute("SET threads=2")
     con.execute("SET lock_configuration=true")
     return con
 
@@ -170,11 +173,14 @@ def query(user: Any, sql: str, limit: int = ROW_CAP) -> dict:
     s = guard_sql(sql)
     n = max(1, min(int(limit or ROW_CAP), ROW_CAP))
     con = _connect_for(user)
+    timer = threading.Timer(QUERY_TIMEOUT_S, con.interrupt)  # cancels the query if it runs too long
+    timer.start()
     try:
         cur = con.execute(f"SELECT * FROM ({s}) AS _q LIMIT {n}")
         cols = [d[0] for d in cur.description]
         rows = [dict(zip(cols, r)) for r in cur.fetchall()]
     finally:
+        timer.cancel()
         con.close()
     return {"columns": cols, "rows": _jsonable(rows), "row_count": len(rows), "rls_applied": True, "row_cap": ROW_CAP,
             "sql": s}
