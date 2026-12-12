@@ -24,6 +24,20 @@ _STOP = set(["the", "a", "an", "of", "to", "and", "or", "in", "on", "for", "is",
 RRF_K = 60
 CANDIDATES = 15
 RERANK_TOP_N = 10
+
+# Small, auditable domain-synonym map: analysts say "footnotes", filings say "Notes to Financial Summary".
+_SYNONYMS = {
+    r"\bfoot ?notes?\b": "notes to financial summary footnote",
+    r"\bapprovals?\b": "approval consent waiver",
+    r"\bkyc\b": "know your customer due diligence",
+    r"\bedd\b": "enhanced due diligence",
+    r"\bcure\b": "equity cure",
+}
+
+
+def expand_query(query: str) -> str:
+    extra = [v for k, v in _SYNONYMS.items() if re.search(k, query, re.I)]
+    return f"{query} {' '.join(extra)}" if extra else query
 RERANK_MAX_CHARS = 700
 
 
@@ -209,7 +223,7 @@ class Retriever:
         return f
 
     def _dense(self, query: str, scope: list[str], doc_type, borrower_ids, limit: int) -> list[tuple[str, float]]:
-        qv = self.embedder.embed([query])[0].tolist()
+        qv = self.embedder.embed([expand_query(query)])[0].tolist()
         res = self.client.query_points(settings.qdrant_collection, query=qv,
                                        query_filter=self._qfilter(scope, doc_type, borrower_ids),
                                        limit=limit + 5, with_payload=True).points
@@ -233,7 +247,7 @@ class Retriever:
         ids, bm = self._bm25_cache[key]
         if not ids or bm is None:
             return []
-        scores = bm.get_scores(tokenize(query))
+        scores = bm.get_scores(tokenize(expand_query(query)))
         idx = np.argsort(-scores)[:limit]
         return [(ids[i], float(scores[i])) for i in idx if scores[i] > 0]
 
