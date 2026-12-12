@@ -91,7 +91,7 @@ def _fuzzy_lookup(scope: str, query: str) -> dict | None:
 async def complete(messages: list[dict], model_alias: str = "primary", user: Any = None, trace: str | None = None,
                    temperature: float = 0, *, cache_query: str | None = None, prompt_version: str = "",
                    retrieval_mode: str = "", use_cache: bool = True, mock_response: str | None = None,
-                   max_tokens: int = 900, name: str = "llm") -> dict:
+                   max_tokens: int = 4000, name: str = "llm") -> dict:
     """Returns {text, model, prompt_tokens, completion_tokens, cost_usd, latency_ms, cache_hit}."""
     t0 = time.perf_counter()
     desks = list(getattr(user, "allowed_desks", None) or [])
@@ -119,11 +119,13 @@ async def complete(messages: list[dict], model_alias: str = "primary", user: Any
             import litellm
 
             litellm.suppress_debug_info = True
+            litellm.drop_params = True  # newer reasoning models reject some sampling params (e.g. temperature)
             for m in _chain(model_alias):
                 try:
                     with lf.generation(name, trace, model=m, input=messages) as gen:
-                        resp = await litellm.acompletion(model=m, messages=messages, temperature=temperature,
-                                                         max_tokens=max_tokens, timeout=30)
+                        kw = {} if re.search(r"claude-(opus|sonnet|haiku|fable)-[5-9]", m) else {"temperature": temperature}
+                        resp = await litellm.acompletion(model=m, messages=messages, max_tokens=max_tokens,
+                                                         timeout=60, **kw)
                         text = resp.choices[0].message.content or ""
                         usage = getattr(resp, "usage", None)
                         pt = int(getattr(usage, "prompt_tokens", 0) or _est_tokens(prompt_text))
