@@ -26,10 +26,19 @@ class Decision(BaseModel):
     comment: str = ""
 
 
+def _thread_for(user: UserContext, thread_id: str | None) -> str | None:
+    """Namespace client-supplied thread ids per user so nobody can write into another user's checkpoint."""
+    if thread_id and not thread_id.startswith(f"{user.user_id}:"):
+        return f"{user.user_id}:{thread_id}"
+    return thread_id
+
+
 @router.post("/chat")
 async def chat(body: ChatRequest, user: UserContext = Depends(rate_limited_user)):
+    thread_id = _thread_for(user, body.thread_id)
+
     async def gen():
-        async for event, payload in stream_turn(body.message, user, body.thread_id, body.ab_config):
+        async for event, payload in stream_turn(body.message, user, thread_id, body.ab_config):
             yield {"event": event, "data": json.dumps(payload, default=str)}
 
     return EventSourceResponse(gen(), ping=15)
@@ -38,7 +47,7 @@ async def chat(body: ChatRequest, user: UserContext = Depends(rate_limited_user)
 @router.post("/chat/sync")
 async def chat_sync(body: ChatRequest, user: UserContext = Depends(rate_limited_user)) -> dict:
     try:
-        return await run_turn(body.message, user, body.thread_id, body.ab_config)
+        return await run_turn(body.message, user, _thread_for(user, body.thread_id), body.ab_config)
     except RuntimeError as e:
         raise HTTPException(500, str(e))
 
@@ -56,11 +65,13 @@ async def hitl_decide(approval_id: str, body: Decision, user: UserContext = Depe
     if not user.can_approve_hitl:
         db.audit(user, "hitl.decide.DENIED", approval_id, {"reason": "role_not_permitted"})
         raise HTTPException(403, "Only CREDIT_COMMITTEE_APPROVER may approve or reject.")
+    if body.decision.upper() not in ("APPROVED", "REJECTED"):
+        raise HTTPException(422, "decision must be APPROVED or REJECTED")
     try:
         return await resume_hitl(approval_id, body.decision, user, body.comment)
     except NotFoundAntiOracle:
         raise HTTPException(404, ANTI_ORACLE_HTTP)
-    except PermissionError as e:
+    except PermissionError as e:  # role or four-eyes (self-approval)
         raise HTTPException(403, str(e))
-    except ValueError as e:
+    except ValueError as e:  # already decided / lost the race
         raise HTTPException(409, str(e))

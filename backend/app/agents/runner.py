@@ -15,6 +15,7 @@ from backend.app.agents.nodes import NODE_LABELS
 from backend.app.db import sqlite as db
 from backend.app.observability import langfuse_client as lf
 from backend.app.security.auth import UserContext
+from backend.app.security.guardrails import scrub_for_egress
 from backend.app.security.rls import NotFoundAntiOracle
 
 log = logging.getLogger("covenantiq.runner")
@@ -59,7 +60,7 @@ async def stream_turn(query: str, user: UserContext, thread_id: str | None = Non
     cost, model, cache_hit, interrupt_payload = 0.0, None, False, None
     try:
         with lf.trace("covenantiq.chat_turn", trace_id=trace_id, user_id=user.user_id, session_id=thread_id,
-                      input={"query": query, "ab_config": ab}):
+                      input={"query": scrub_for_egress(query), "ab_config": ab}):
             graph = await get_graph()
             step += 1
             yield "trajectory", {"step": step, "node": "guard_and_router", "label": NODE_LABELS["guard_and_router"],
@@ -147,8 +148,12 @@ async def resume_hitl(approval_id: str, decision: str, approver: UserContext, co
     decision = str(decision).upper()
     if decision not in ("APPROVED", "REJECTED"):
         raise ValueError("decision must be APPROVED or REJECTED")
-    if row["status"] != "PENDING":
-        raise ValueError(f"Approval {approval_id} already {row['status']}.")
+    if approver.user_id == row.get("requested_by"):
+        db.audit(approver, "hitl.decide.DENIED", approval_id, {"reason": "self_approval"})
+        raise PermissionError("Four-eyes principle: you cannot approve or reject your own request.")
+    # Claim first (atomic UPDATE ... WHERE status='PENDING'), then resume: a second/concurrent decide gets 409.
+    if not db.update_hitl(approval_id, decision, approver.user_id, comment):
+        raise ValueError(f"Approval {approval_id} has already been decided.")
     config = {"configurable": {"thread_id": row["thread_id"]}, "recursion_limit": 30}
     graph = await get_graph()
     final = None
@@ -163,7 +168,6 @@ async def resume_hitl(approval_id: str, decision: str, approver: UserContext, co
     if not final:  # no paused graph (e.g. memo drafted via MCP/REST tool) -> decision recorded on the memo itself
         final = (row.get("memo_markdown") or "") + (f"\n\n---\n**{decision} by {approver.name}** (Credit Committee) - "
                                                     f"approval {approval_id}." + (f" Comment: {comment}" if comment else ""))
-    db.update_hitl(approval_id, decision, approver.user_id, comment)
     audit_id = db.audit(approver, f"hitl.{decision.lower()}", approval_id,
                         {"borrower_id": row.get("borrower_id"), "thread_id": row["thread_id"], "comment": comment})
     return {"status": decision, "final_answer": final, "audit_id": audit_id, "approval_id": approval_id,
