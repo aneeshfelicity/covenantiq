@@ -1,16 +1,41 @@
-.venv/
-__pycache__/
-*.pyc
+# --- Secrets & env files (never commit) ---
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*credentials*
+
+# --- Runtime / generated data (rebuilt by `python -m pipelines.seed`) ---
 data/delta/
 data/qdrant/
 data/*.db
+data/*.sqlite*
 data/*.pkl
 data/*.npy
 data/*.json
 mlruns/
 mlartifacts/
-frontend/node_modules/
-frontend/.next/
+
+# --- Python artifacts ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
+
+# --- Frontend artifacts ---
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/.env.local
+
+# --- OS / IDE noise ---
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+tmp/
