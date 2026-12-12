@@ -9,6 +9,8 @@ python -m mcp_server.server --stdio    # Claude Desktop / VS Code
 ```
 
 Identity: `token` tool argument, else `COVENANTIQ_TOKEN`, else `COVENANTIQ_PERSONA` (default `maya`).
+The `COVENANTIQ_PERSONA` fallback works only in `--stdio` mode; the HTTP server rejects calls without a valid token
+(get one from `POST /api/v1/auth/switch-persona` in local mode).
 
 Claude Desktop: copy `claude_desktop_config.example.json` into your Claude config.
 

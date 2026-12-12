@@ -3,9 +3,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[2]
+# Well-known dev secrets (in source / .env.example). Fine for the local demo, never for a shared deployment.
+DEV_JWT_SECRETS = {"", "dev-only-secret-change-me-covenantiq", "dev-only-change-me-covenantiq-hs256-secret"}
 
 
 class Settings(BaseSettings):
@@ -43,6 +46,14 @@ class Settings(BaseSettings):
 
     api_port: int = 8000
     mcp_port: int = 8001
+
+    @model_validator(mode="after")
+    def _refuse_dev_secret_outside_local(self):
+        if self.deployment_mode != "local" and self.jwt_secret in DEV_JWT_SECRETS:
+            raise ValueError("JWT_SECRET must be set to a real secret when DEPLOYMENT_MODE is not 'local'.")
+        if not self.jwt_secret:
+            self.jwt_secret = "dev-only-secret-change-me-covenantiq"
+        return self
 
     @property
     def has_llm_key(self) -> bool:

@@ -12,6 +12,19 @@ from backend.app.db import sqlite as db
 from backend.app.security.auth import UserContext, get_current_user
 
 router = APIRouter(tags=["evals"])
+OVERSIGHT_ROLES = ("COMPLIANCE_2LOD", "CREDIT_COMMITTEE_APPROVER")
+
+
+def _require_oversight(user: UserContext) -> None:
+    if user.role not in OVERSIGHT_ROLES:
+        raise HTTPException(403, "Running evals is restricted to 2LOD Compliance and Credit Committee.")
+
+
+def _own_items(user: UserContext, items: list) -> list:
+    """Analysts see aggregate metrics, but only eval items asked as their own persona (items hold cross-desk Q&A)."""
+    if user.role in OVERSIGHT_ROLES:
+        return items
+    return [i for i in items or [] if isinstance(i, dict) and i.get("persona_id") == user.persona_id]
 
 
 class EvalRunBody(BaseModel):
@@ -48,7 +61,8 @@ def _eval_job(job_id: str, suite: str, ab_config: dict | None) -> None:
 def evals_run(body: EvalRunBody, background: BackgroundTasks, user: UserContext = Depends(get_current_user)) -> dict:
     if body.suite not in ("golden", "redteam", "all"):
         raise HTTPException(422, "suite must be golden|redteam|all")
-    job_id = db.insert_job("eval_run", {"suite": body.suite, "ab_config": body.ab_config})
+    _require_oversight(user)
+    job_id = db.insert_job("eval_run", {"suite": body.suite, "ab_config": body.ab_config, "requested_by": user.user_id})
     db.audit(user, "evals.run", body.suite, {"job_id": job_id})
     background.add_task(_eval_job, job_id, body.suite, body.ab_config)
     return {"job_id": job_id, "status": "queued"}
@@ -66,6 +80,11 @@ def _shape_eval(row: dict) -> dict:
 
 @router.get("/evals/latest")
 def evals_latest(user: UserContext = Depends(get_current_user)) -> dict:
+    out = _latest_eval()
+    return {**out, "items": _own_items(user, out.get("items") or [])}
+
+
+def _latest_eval() -> dict:
     p = settings.data_dir / "eval_latest.json"
     row = db.latest_eval_run()
     if p.exists():
@@ -85,6 +104,7 @@ def evals_latest(user: UserContext = Depends(get_current_user)) -> dict:
 def evals_ab(body: ABBody, user: UserContext = Depends(get_current_user)) -> dict:
     if body.experiment not in ("retrieval", "prompt", "model"):
         raise HTTPException(422, "experiment must be retrieval|prompt|model")
+    _require_oversight(user)
     try:
         from evals.ab_harness import run_experiment
     except Exception as e:
@@ -99,7 +119,7 @@ def evals_ab_runs(user: UserContext = Depends(get_current_user)) -> list[dict]:
     for r in db.list_ab_runs():
         out.append({"run_id": r["run_id"], "ts": r["ts"], "experiment": r["experiment"], "variant_a": r["variant_a"],
                     "variant_b": r["variant_b"], "metrics_a": r["metrics_a_json"], "metrics_b": r["metrics_b_json"],
-                    "items": r["items_json"]})
+                    "items": r["items_json"] if user.role in OVERSIGHT_ROLES else []})  # A/B items are cross-desk
     return out
 
 
@@ -134,4 +154,5 @@ def finops(user: UserContext = Depends(get_current_user)) -> dict:
             "cache_hit_rate": round(sum(1 for r in rows if r["cache_hit"]) / n, 4) if n else 0.0,
             "p95_latency_ms": _p95([r["latency_ms"] or 0 for r in rows if not r["cache_hit"]]),
             "by_model": sorted(by_model.values(), key=lambda x: -x["requests"]),
-            "by_desk": sorted(by_desk.values(), key=lambda x: -x["requests"])}
+            "by_desk": sorted((d for d in by_desk.values() if user.role in OVERSIGHT_ROLES
+                               or set(d["desk_scope"].split(",")) <= set(user.allowed_desks)), key=lambda x: -x["requests"])}

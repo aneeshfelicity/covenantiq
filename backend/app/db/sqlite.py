@@ -163,9 +163,17 @@ def list_hitl(status: str | None = None, requested_by: str | None = None, limit:
     return fetchall(q, p)
 
 
-def update_hitl(approval_id: str, status: str, decided_by: str, comment: str = "") -> None:
-    execute("UPDATE hitl_approvals SET status=?, decided_by=?, decision_comment=?, decided_at=? WHERE approval_id=?",
-            (status, decided_by, comment, now(), approval_id))
+def update_hitl(approval_id: str, status: str, decided_by: str, comment: str = "") -> bool:
+    """Atomically claim a PENDING approval. Returns False if it was already decided (e.g. a concurrent decide)."""
+    _ensure()
+    con = connect()
+    try:
+        cur = con.execute("UPDATE hitl_approvals SET status=?, decided_by=?, decision_comment=?, decided_at=? "
+                          "WHERE approval_id=? AND status='PENDING'", (status, decided_by, comment, now(), approval_id))
+        con.commit()
+        return cur.rowcount == 1
+    finally:
+        con.close()
 
 
 # ---------------------------------------------------------------- jobs
@@ -183,8 +191,9 @@ def update_job(job_id: str, status: str | None = None, progress: int | None = No
         sets.append("status=?"); p.append(status)
     if progress is not None:
         sets.append("progress=?"); p.append(int(progress))
-    if detail is not None:
-        sets.append("detail_json=?"); p.append(_dumps(detail))
+    if detail is not None:  # merge so fields set at creation (e.g. requested_by) survive progress updates
+        old = (get_job(job_id) or {}).get("detail_json")
+        sets.append("detail_json=?"); p.append(_dumps({**old, **detail} if isinstance(old, dict) else detail))
     p.append(job_id)
     execute(f"UPDATE jobs SET {', '.join(sets)} WHERE job_id=?", p)
 

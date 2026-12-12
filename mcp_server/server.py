@@ -2,6 +2,7 @@
 
 Every tool delegates to backend.app.tools.governed (same RLS, audit and anti-oracle behaviour as REST and agents).
 Identity: `token` argument -> env COVENANTIQ_TOKEN -> env COVENANTIQ_PERSONA (default 'maya').
+The persona fallback is only for a local single-user process (--stdio / in-process); HTTP mode requires a token.
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ from backend.app.config import settings
 mcp = FastMCP("SMBC CovenantIQ Governed Credit Tools")
 
 NOT_FOUND_MSG = "Resource not found or not accessible."
+_HTTP_MODE = False  # set by main() for the network transport
 
 
 def _resolve_user(token: str | None = None):
@@ -29,6 +31,8 @@ def _resolve_user(token: str | None = None):
             return auth.decode_token(tok)
         except Exception as exc:
             raise PermissionError("Invalid or expired token.") from exc
+    if _HTTP_MODE:  # never let an unauthenticated network caller borrow a persona
+        raise PermissionError("Invalid or expired token.")
     pid = os.environ.get("COVENANTIQ_PERSONA", "maya")
     from evals._common import user_for_persona
 
@@ -112,6 +116,8 @@ def main() -> None:
     ap.add_argument("--stdio", action="store_true", help="Run over stdio (Claude Desktop / VS Code).")
     ap.add_argument("--port", type=int, default=getattr(settings, "mcp_port", 8001))
     args = ap.parse_args()
+    global _HTTP_MODE
+    _HTTP_MODE = not args.stdio
     if args.stdio:
         mcp.run(transport="stdio")
     else:

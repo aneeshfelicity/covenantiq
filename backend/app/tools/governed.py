@@ -8,6 +8,7 @@ from typing import Any
 
 from backend.app.db import sqlite as db
 from backend.app.rag.schemas import Citation
+from backend.app.security.guardrails import scrub_for_egress
 from backend.app.security.rls import ROW_CAP, NotFoundAntiOracle, assert_borrower_access, scope_desks
 from backend.app.tools import covenant_math as cm
 from backend.app.tools import lakehouse_sql as lh
@@ -91,7 +92,7 @@ def search_credit_policies(user: Any, query: str, doc_type: str | None = None, t
     results = [Citation.from_hit(i, h).model_dump() for i, h in enumerate(hits, 1)]
     debug = {"mode": mode, "scope_desks": scope, "reranker": r.reranker_name, "embedding_backend": r.embedding_backend,
              "hits": [h.public() for h in hits]}
-    db.audit(user, "search_credit_policies", query[:200], {"doc_type": doc_type, "top_k": top_k, "mode": mode,
+    db.audit(user, "search_credit_policies", scrub_for_egress(query[:200]), {"doc_type": doc_type, "top_k": top_k, "mode": mode,
                                                            "results": [c["doc_id"] for c in results]}, trace_id)
     return {"results": results, "debug": debug}
 

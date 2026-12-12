@@ -67,6 +67,20 @@ macOS/Linux: `python -m venv .venv && . .venv/bin/activate && pip install -e ".[
 
 Works offline: `LLM_MODE=mock` (deterministic synthesizer), hashing embeddings as fallback. UI `:3000`, API `:8000/docs`, MCP `:8001/mcp`, MLflow `:5000`.
 
+Install the git pre-commit hook (secret scan, runtime-data block, lint): `git config core.hooksPath .githooks`
+
+## Engineering workflow
+
+Spec-driven and verification-first: requirements become measurable acceptance criteria, each criterion maps to an
+automated check, and every bug found gets a regression test.
+
+| Doc | What it shows |
+|---|---|
+| [docs/SPEC.md](docs/SPEC.md) | Acceptance criteria with concrete examples, each mapped to the test that proves it |
+| [docs/CONTRACTS.md](docs/CONTRACTS.md) | Interface contracts (API, schemas, personas) used to build modules in parallel |
+| [docs/EVAL_RESULTS.md](docs/EVAL_RESULTS.md) | Live Claude vs deterministic eval results and the retrieval A/B |
+| [docs/RETROSPECTIVE.md](docs/RETROSPECTIVE.md) | Real defects found by evals, live runs and independent review, with root causes and prevention |
+
 ## Demo personas
 
 | Persona | Role | Desks | HITL approve |
