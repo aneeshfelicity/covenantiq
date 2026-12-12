@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import re
+import uuid
+
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from backend.app.db import sqlite as db
 from backend.app.security.auth import ALL_DESKS, UserContext, get_current_user
+from backend.app.security.guardrails import scrub_for_egress
 from backend.app.security.rate_limit import rate_limited_user
 from backend.app.security.rls import ANTI_ORACLE_HTTP, GLOBAL_POLICY, NotFoundAntiOracle, scope_desks
 from backend.app.tools import governed
@@ -84,7 +88,7 @@ def rag_debug(body: RagDebugBody, user: UserContext = Depends(rate_limited_user)
     from backend.app.rag.retriever import get_retriever
 
     out = get_retriever().debug(body.query, scope_desks(user), body.top_k)
-    db.audit(user, "rag.debug", body.query[:200], {"naive": len(out["naive"]), "hybrid": len(out["hybrid"])})
+    db.audit(user, "rag.debug", scrub_for_egress(body.query[:200]), {"naive": len(out["naive"]), "hybrid": len(out["hybrid"])})
     return out
 
 
@@ -133,18 +137,24 @@ async def upload_document(background: BackgroundTasks, file: UploadFile = File(.
     if not name.lower().endswith((".md", ".txt")):
         raise HTTPException(415, "Only .md / .txt documents are supported in this prototype.")
     text = raw.decode("utf-8", errors="replace")
-    job_id = db.insert_job("document_upload", {"filename": name, "desk_code": desk_code, "doc_type": doc_type,
-                                               "borrower_id": borrower_id})
-    db.audit(user, "documents.upload", name, {"job_id": job_id, "desk_code": desk_code, "doc_type": doc_type})
-    background.add_task(_ingest_job, job_id, text, name, desk_code, doc_type, borrower_id)
+    # Server-side unique name: doc_id comes from the filename stem, so a client-chosen name could replace existing docs.
+    stem = re.sub(r"[^A-Za-z0-9_-]", "_", name.rsplit(".", 1)[0])[:40]
+    stored = f"UPL-{desk_code}-{uuid.uuid4().hex[:8]}-{stem}.md"
+    job_id = db.insert_job("document_upload", {"filename": stored, "original_filename": name, "desk_code": desk_code,
+                                               "doc_type": doc_type, "borrower_id": borrower_id,
+                                               "requested_by": user.user_id})
+    db.audit(user, "documents.upload", stored, {"job_id": job_id, "desk_code": desk_code, "doc_type": doc_type})
+    background.add_task(_ingest_job, job_id, text, stored, desk_code, doc_type, borrower_id)
     return {"job_id": job_id, "status": "queued"}
 
 
 @router.get("/jobs/{job_id}")
 def get_job(job_id: str, user: UserContext = Depends(get_current_user)) -> dict:
     j = db.get_job(job_id)
-    if not j:
-        raise HTTPException(404, ANTI_ORACLE_HTTP)
+    owner = (j or {}).get("detail_json") or {}
+    privileged = user.role in ("COMPLIANCE_2LOD", "CREDIT_COMMITTEE_APPROVER")
+    if not j or not (privileged or (isinstance(owner, dict) and owner.get("requested_by") == user.user_id)):
+        raise HTTPException(404, ANTI_ORACLE_HTTP)  # same answer for missing and not-yours
     return {"job_id": j["job_id"], "kind": j["kind"], "status": j["status"], "progress": j["progress"],
             "detail": j["detail_json"], "created_at": j["created_at"], "updated_at": j["updated_at"]}
 
