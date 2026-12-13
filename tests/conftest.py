@@ -1,5 +1,12 @@
+import os
 import sys
 from pathlib import Path
+
+# Tests stay offline regardless of the developer's .env (process env beats .env in pydantic-settings).
+# The opt-in Databricks integration test flips these per-test via monkeypatch.
+os.environ["LAKEHOUSE_BACKEND"] = "local"
+os.environ["VECTOR_BACKEND"] = "qdrant"
+os.environ["MLFLOW_TRACKING_URI"] = ""
 
 import pytest
 
