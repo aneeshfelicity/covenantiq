@@ -30,6 +30,8 @@ real defects. Each one is now pinned by a regression test (`tests/test_regressio
 | 23 | Putting `LAKEHOUSE_BACKEND=databricks` in `.env` made the offline unit tests call the workspace | pydantic-settings reads `.env` in every process, tests included | Designing the backend switch | `tests/conftest.py` pins local/qdrant via process env; regression test |
 | 24 | Pre-commit secret scan did not recognise Databricks personal access tokens | Patterns covered only OpenAI/Anthropic/Langfuse/AWS/Google keys | Adding a Databricks token to `.env` | `dapi[0-9a-f]{32}` added to the hook; regression test |
 | 25 | First job run: `vector_search_sync` failed with "index is not ready" (passed on the automatic retry) | Notebook waited 15 min, but a new Free Edition endpoint took ~25 min to provision | First real job run | Wait up to 45 min, then fail with the index state and message; regression test |
+| 26 | LLM-as-judge graded answers with the same model that wrote them (Claude Haiku), so groundedness could be inflated by self-preference bias | Judge call used the default `primary` model alias | Design review of the eval stack | Judge now uses `JUDGE_MODEL_ALIAS=secondary` (Claude Sonnet 5.5); `test_llm_judge_uses_a_different_model_tier_than_the_generator` |
+| 27 | With the Sonnet judge, well-grounded answers scored 0.0 and groundedness fell to 0.89 (gate fail) | Score parser took the FIRST 0..1 number in the reply; Sonnet reasons first ("equity cure 0.0") before its score | Two clearly grounded answers (G023, G032) scored 0.0; raw judge reply inspected | Judge must end with `SCORE: x`; `parse_judge_score` reads that line only; `test_judge_score_is_read_from_final_score_line_not_first_number` |
 
 ## Lessons
 
