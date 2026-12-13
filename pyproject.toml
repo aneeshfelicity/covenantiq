@@ -9,6 +9,7 @@ dependencies = [
   "deltalake", "duckdb", "pyarrow", "pandas",
   "qdrant-client", "fastembed", "rank-bm25",
   "mlflow>=3", "langfuse", "fastmcp", "pyjwt", "httpx", "python-dotenv",
+  "databricks-sql-connector>=4",
 ]
 [project.optional-dependencies]
 dev = ["pytest", "pytest-asyncio", "ruff"]
@@ -17,6 +18,7 @@ dev = ["pytest", "pytest-asyncio", "ruff"]
 pythonpath = [".", "sdk"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+markers = ["databricks: live Databricks integration (skipped unless DATABRICKS_HOST is exported)"]
 
 [tool.ruff]
 line-length = 120
@@ -30,3 +32,4 @@ ignore = ["E701", "E702", "E731"]
 [tool.ruff.lint.per-file-ignores]
 "databricks/notebooks/*" = ["E402"]
 "backend/app/rag/retriever.py" = ["E402"]
+"backend/app/tools/databricks_sql.py" = ["E402"]
