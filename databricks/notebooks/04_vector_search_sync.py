@@ -1,32 +1,63 @@
 # Databricks notebook source
-# MAGIC %md # 04 Mosaic AI Vector Search - Delta Sync index with hybrid retrieval
+# MAGIC %md # 04 Mosaic AI Vector Search - Delta Sync index over silver chunks (Databricks-managed embeddings)
+# MAGIC Uses the preinstalled `databricks-sdk` (no `%pip` needed on serverless). The app queries this index with a
+# MAGIC mandatory desk pre-filter, then fuses with BM25 (RRF) and reranks locally.
 
 # COMMAND ----------
-dbutils.widgets.text("catalog", "covenantiq_dev")
-catalog = dbutils.widgets.get("catalog")
-ENDPOINT = "covenantiq_vs_endpoint"
-INDEX = f"{catalog}.gold.covenantiq_chunks_index"
+dbutils.widgets.text("catalog", "workspace")
+dbutils.widgets.text("schema", "covenantiq")
+dbutils.widgets.text("endpoint", "covenantiq_vs_endpoint")
+dbutils.widgets.text("embedding_endpoint", "databricks-gte-large-en")
+catalog, schema = dbutils.widgets.get("catalog"), dbutils.widgets.get("schema")
+ENDPOINT = dbutils.widgets.get("endpoint")
+EMBED = dbutils.widgets.get("embedding_endpoint")
+SOURCE = f"{catalog}.{schema}.silver_document_chunks"   # Change Data Feed enabled in notebook 02
+INDEX = f"{catalog}.{schema}.silver_document_chunks_index"
 
 # COMMAND ----------
-from databricks.vector_search.client import VectorSearchClient
+import time
 
-vsc = VectorSearchClient()
-if ENDPOINT not in [e["name"] for e in vsc.list_endpoints().get("endpoints", [])]:
-    vsc.create_endpoint_and_wait(name=ENDPOINT, endpoint_type="STANDARD")
+from databricks.sdk import WorkspaceClient
+from databricks.sdk.service.vectorsearch import (
+    DeltaSyncVectorIndexSpecRequest,
+    EmbeddingSourceColumn,
+    EndpointType,
+    PipelineType,
+    VectorIndexType,
+)
+
+w = WorkspaceClient()
+if ENDPOINT not in [e.name for e in w.vector_search_endpoints.list_endpoints()]:
+    w.vector_search_endpoints.create_endpoint_and_wait(name=ENDPOINT, endpoint_type=EndpointType.STANDARD)
+print("endpoint", ENDPOINT, w.vector_search_endpoints.get_endpoint(ENDPOINT).endpoint_status.state)
 
 # COMMAND ----------
-index = vsc.create_delta_sync_index_and_wait(
-    endpoint_name=ENDPOINT, index_name=INDEX,
-    source_table_name=f"{catalog}.silver.silver_document_chunks",   # Change Data Feed enabled in notebook 02
-    pipeline_type="TRIGGERED", primary_key="chunk_id", embedding_source_column="text",
-    embedding_model_endpoint_name="databricks-bge-large-en",
-    columns_to_sync=["doc_id", "section_path", "desk_code", "doc_type", "borrower_id", "page_num", "contains_table"])
-index.sync()
+existing = [i.name for i in w.vector_search_indexes.list_indexes(endpoint_name=ENDPOINT)]
+if INDEX not in existing:
+    w.vector_search_indexes.create_index(
+        name=INDEX, endpoint_name=ENDPOINT, primary_key="chunk_id", index_type=VectorIndexType.DELTA_SYNC,
+        delta_sync_index_spec=DeltaSyncVectorIndexSpecRequest(
+            source_table=SOURCE, pipeline_type=PipelineType.TRIGGERED,
+            embedding_source_columns=[EmbeddingSourceColumn(name="text", embedding_model_endpoint_name=EMBED)],
+            columns_to_sync=["chunk_id", "text", "doc_id", "section_path", "desk_code", "doc_type", "borrower_id",
+                             "page_num"]))
+else:
+    for _ in range(60):  # a sync can only be triggered once the index is ready
+        if w.vector_search_indexes.get_index(INDEX).status.ready:
+            break
+        time.sleep(10)
+    w.vector_search_indexes.sync_index(INDEX)
+
+for _ in range(90):
+    st = w.vector_search_indexes.get_index(INDEX).status
+    if st.ready and (st.indexed_row_count or 0) > 0:
+        break
+    time.sleep(10)
+print("index", INDEX, "ready:", st.ready, "rows:", st.indexed_row_count, st.message)
 
 # COMMAND ----------
-# Hybrid (dense + BM25 keyword) query with a desk entitlement pre-filter
-res = index.similarity_search(
-    query_text="maximum net leverage ratio equity cure", query_type="HYBRID", num_results=5,
-    columns=["chunk_id", "doc_id", "section_path", "text"],
-    filters={"desk_code": ["ENERGY_INFRA", "GLOBAL_POLICY"]})
-display(res["result"]["data_array"])
+# Hybrid (dense + keyword) query with a desk entitlement pre-filter (what the app does per persona)
+res = w.vector_search_indexes.query_index(
+    index_name=INDEX, columns=["chunk_id", "doc_id", "section_path"], query_text="maximum net leverage ratio equity cure",
+    query_type="HYBRID", num_results=5, filters_json='{"desk_code": ["ENERGY_INFRA", "GLOBAL_POLICY"]}')
+display(spark.createDataFrame([tuple(r[:3]) for r in res.result.data_array], "chunk_id string, doc_id string, section string"))
