@@ -59,6 +59,24 @@ flowchart LR
 | Agent state | SQLite checkpointer | Lakebase / Delta |
 | Deploy | `make dev` | Databricks Asset Bundles (`-t staging`) |
 
+### Running on Databricks (Free Edition, serverless)
+
+The data path can run on a real Databricks workspace while local remains a one-switch fallback. The bundle job in
+`databricks/` builds Bronze → Silver → Gold Delta tables in `workspace.covenantiq`, using the same Python transforms
+as the local pipeline. It also applies a Unity Catalog desk row filter and TIN/contact column masks, and syncs a
+Mosaic AI Vector Search index with managed `databricks-gte-large-en` embeddings. The app then switches over with
+`.env` settings:
+
+```
+LAKEHOUSE_BACKEND=databricks   # local = Delta + DuckDB
+VECTOR_BACKEND=databricks      # qdrant = local Qdrant
+DATABRICKS_WAREHOUSE_ID=...    # plus DATABRICKS_HOST / DATABRICKS_TOKEN
+MLFLOW_TRACKING_URI=databricks # eval runs -> /Users/<you>/covenantiq-evals
+```
+
+Guards stay in app code on both paths: read-only allowlisted SQL, desk RLS, a 50-row cap, timeouts and a uniform
+404 for unauthorized or missing borrowers. Tests always run offline. See [databricks/README.md](databricks/README.md).
+
 ## Quickstart
 
 Windows: `python -m venv .venv; .venv\Scripts\pip install -e ".[dev]" -e sdk; .venv\Scripts\python -m pipelines.seed; scripts\dev.ps1`

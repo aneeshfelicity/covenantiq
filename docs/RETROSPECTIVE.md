@@ -25,6 +25,11 @@ real defects. Each one is now pinned by a regression test (`tests/test_regressio
 | 18 | HTTP MCP server acted as `maya` for unauthenticated callers | Persona env fallback applied to every transport | Independent code review | Fallback only in `--stdio`/in-process; HTTP requires a token |
 | 19 | A heavy analyst SQL query could exhaust the API host | DuckDB connection had no resource limits | Independent code review | `memory_limit=512MB`, `threads=2`, 10s interrupt timer |
 | 20 | Users could write into another user's LangGraph thread | Client-supplied `thread_id` used as-is | Independent code review | Thread ids namespaced as `<user_id>:<id>` |
+| 21 | Databricks notebooks would not have produced the tables the app reads (no `silver_borrower_financials` / `silver_covenant_rules`, no AML flag, cluster specs invalid on serverless) | Notebooks were a hand-written second implementation of the pipeline, never run | First deployment to a real (Free Edition) workspace | Notebooks import the shared `pipelines/medallion_core.py`; Databricks tables checked row-for-row against local |
+| 22 | Auto Loader would read JSON feed booleans as strings, so `bool("false")` turns `accordion_available` True | `cloudFiles` defaults to string columns for JSON | Review of Bronze → Silver types while porting | `cloudFiles.inferColumnTypes=true`; regression test |
+| 23 | Putting `LAKEHOUSE_BACKEND=databricks` in `.env` made the offline unit tests call the workspace | pydantic-settings reads `.env` in every process, tests included | Designing the backend switch | `tests/conftest.py` pins local/qdrant via process env; regression test |
+| 24 | Pre-commit secret scan did not recognise Databricks personal access tokens | Patterns covered only OpenAI/Anthropic/Langfuse/AWS/Google keys | Adding a Databricks token to `.env` | `dapi[0-9a-f]{32}` added to the hook; regression test |
+| 25 | First job run: `vector_search_sync` failed with "index is not ready" (passed on the automatic retry) | Notebook waited 15 min, but a new Free Edition endpoint took ~25 min to provision | First real job run | Wait up to 45 min, then fail with the index state and message; regression test |
 
 ## Lessons
 
