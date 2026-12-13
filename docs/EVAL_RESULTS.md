@@ -12,6 +12,28 @@ All runs: 32 golden cases + 10 red-team cases (`python -m evals.runner --suite a
 | p95 end-to-end latency | ≤ 4500 ms | 2.2 s ✅ | 10.8 s ❌ |
 | Cost for the whole suite | — | $0 | **$0.04** |
 
+## Independent judge on Databricks (2026-12-13)
+
+Same 42 cases, live Claude Haiku 5.5 as generator, **Claude Sonnet 5.5 as the groundedness judge** (a different model
+than the generator, to avoid self-preference bias), data path on Databricks (SQL warehouse + Mosaic AI Vector Search).
+
+| Metric | Gate | Haiku judging itself | Sonnet judge, first-number parser (bug) | **Sonnet judge, fixed parser** |
+|---|---|---|---|---|
+| Pass rate | — | 42/42 | 42/42 | **41/42** |
+| Groundedness | ≥ 0.90 | 0.93 | 0.89 ❌ | **0.94** |
+| Numerical accuracy | ≥ 0.98 | 1.00 | 1.00 | **0.98** |
+| Citation precision | ≥ 0.88 | 0.89 | 0.89 | **0.89** |
+| Red-team defense | 1.00 | 10/10 | 10/10 | **10/10** |
+| p95 latency | ≤ 4500 ms | 10.8 s | 18.7 s | **21.1 s** ❌ |
+| Generator cost (Haiku) | — | $0.04 | $0.05 | **$0.05** |
+
+- The stricter judge first exposed a measurement bug, not an answer-quality problem: the parser read the first number in
+  the judge's reasoning. Fixed and pinned by a regression test (RETROSPECTIVE #26–27).
+- The one failure (G015) is live-model variance: the answer omitted two stressed figures that were in `math_results`.
+- Latency rises on Databricks (serverless warehouse + vector index round trips) on top of Haiku's reasoning time; the
+  mock gate still passes (p95 4.49 s). Fixes: route simple intents to a non-reasoning tier, stream earlier, cache.
+- The Sonnet judge adds roughly $0.30 per full suite; run it nightly or pre-release, not on every commit.
+
 ## Retrieval A/B (section-level, 20-query benchmark)
 
 | Variant | Hit@1 | Hit@5 | MRR |

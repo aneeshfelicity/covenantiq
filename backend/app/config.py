@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     model_primary: str = "gpt-4o-mini"
     model_secondary: str = "claude-3-5-haiku-20241022"
     model_fallback: str = "ollama/llama3.1"
+    # LLM-as-judge uses a different model tier than the generator to avoid self-preference bias.
+    judge_model_alias: str = "secondary"
 
     openai_api_key: str = ""
     anthropic_api_key: str = ""

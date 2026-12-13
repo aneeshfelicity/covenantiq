@@ -271,3 +271,33 @@ def test_vector_sync_waits_long_enough_and_fails_loudly():
     src = (Path(__file__).resolve().parents[1] / "databricks" / "notebooks" / "04_vector_search_sync.py").read_text()
     polls = int(re.search(r"for _ in range\((\d+)\):\n    st = ", src).group(1))
     assert polls * 10 >= 45 * 60 and "raise RuntimeError" in src
+
+
+def test_llm_judge_uses_a_different_model_tier_than_the_generator(monkeypatch):
+    """Regression: the groundedness judge graded answers with the same model that wrote them (self-preference bias)."""
+    from backend.app.config import settings
+    from backend.app.llm import gateway
+    from evals import judges
+
+    seen = {}
+
+    async def fake_complete(messages, model_alias="primary", **kw):
+        seen["alias"] = model_alias
+        return {"model": "anthropic/claude-sonnet-5-5", "text": "1.0"}
+
+    monkeypatch.setattr(settings, "llm_mode", "live")
+    monkeypatch.setattr(gateway, "complete", fake_complete)
+    out = judges.groundedness({"final_answer": "Net leverage is 4.49x.", "math_results": {"net_leverage": 4.49}},
+                              ["Net leverage 4.49x"])
+    assert seen["alias"] == settings.judge_model_alias != "primary"
+    assert out["mode"] == "llm+heuristic" and out["judge_model"].endswith("sonnet-5-5")
+
+
+def test_judge_score_is_read_from_final_score_line_not_first_number():
+    """Regression: a judge that reasons first ("Equity cure required of 0.0 ...") was scored 0.0 by a first-match parser."""
+    from evals.judges import parse_judge_score
+
+    verbose = "Supported by MATH:\n- Equity cure required of 0.0\n- headroom 0.04\nOne minor gap.\nSCORE: 0.95"
+    assert parse_judge_score(verbose) == 0.95
+    assert parse_judge_score("0.8") == 0.8
+    assert parse_judge_score("Looks fine, cure 0.0, no score line") is None
