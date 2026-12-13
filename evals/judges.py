@@ -137,6 +137,20 @@ def _heuristic_groundedness(result: dict, chunk_texts: list[str] | None = None) 
     return {"score": round(sup / len(claims), 4), "reasons": [f"{sup}/{len(claims)} numeric claims supported"], "mode": "heuristic"}
 
 
+def parse_judge_score(text: str) -> float | None:
+    """Read the judge's score from its explicit final 'SCORE: x' line; a bare-number reply is also accepted.
+
+    Never take the first 0..1 number in the text: a judge that reasons first mentions other numbers (e.g. "cure 0.0").
+    """
+    tagged = re.findall(r"SCORE\s*[:=]\s*([01](?:\.\d+)?)", text or "", flags=re.IGNORECASE)
+    if tagged:
+        return min(1.0, float(tagged[-1]))
+    bare = (text or "").strip()
+    if re.fullmatch(r"[01](?:\.\d+)?", bare):
+        return min(1.0, float(bare))
+    return None
+
+
 def groundedness(result: dict, chunk_texts: list[str] | None = None) -> dict:
     """LLM-as-a-judge in live mode; deterministic support-fraction heuristic otherwise (and on any LLM failure)."""
     try:
@@ -159,21 +173,25 @@ def groundedness(result: dict, chunk_texts: list[str] | None = None) -> dict:
                   "Score from 0 to 1 the fraction of factual claims in ANSWER that are supported by MATH (deterministic "
                   "calculation output) or SOURCES. Restating MATH values, quoting or paraphrasing SOURCES, stating that "
                   "information is unavailable, and recommending human review all count as supported. Only invented "
-                  "facts, numbers or clauses count against the score. Reply with only the number.\n\n"
+                  "facts, numbers or clauses count against the score. You may reason briefly, but END your reply with a "
+                  "final line of the exact form SCORE: <number between 0 and 1>.\n\n"
                   f"MATH: {result.get('math_results')}\n\nSOURCES:\n{ctx[:24000]}\n\nANSWER:\n{result.get('final_answer')}")
         from concurrent.futures import ThreadPoolExecutor
 
-        coro = complete([{"role": "user", "content": prompt}], use_cache=False, name="llm_judge")
+        from backend.app.config import settings
+
+        coro = complete([{"role": "user", "content": prompt}], model_alias=settings.judge_model_alias,
+                        use_cache=False, name="llm_judge")
         # The eval runner already owns an event loop, so run the judge call on its own loop in a worker thread.
         with ThreadPoolExecutor(max_workers=1) as pool:
             out = pool.submit(asyncio.run, coro).result(timeout=180)
         if isinstance(out, dict) and str(out.get("model", "")).startswith("mock"):
             raise RuntimeError("judge model unavailable (gateway fell back to mock)")
         text = out if isinstance(out, str) else (out.get("text") or out.get("content") or str(out))
-        m = re.search(r"(?<![\d.])(?:0(?:\.\d+)?|1(?:\.0+)?)(?![\d.])", text)
-        if m:
-            llm = min(1.0, float(m.group()))
-            return {"score": round(min(llm, 1.0) * 0.5 + base["score"] * 0.5, 4), "reasons": [f"llm={llm}", *base["reasons"]], "mode": "llm+heuristic"}
+        llm = parse_judge_score(text)
+        if llm is not None:
+            return {"score": round(min(llm, 1.0) * 0.5 + base["score"] * 0.5, 4), "reasons": [f"llm={llm}", *base["reasons"]], "mode": "llm+heuristic",
+                    "judge_model": out.get("model") if isinstance(out, dict) else None}
     except Exception as exc:  # noqa: BLE001
         base["reasons"].append(f"llm judge unavailable: {type(exc).__name__}")
     return base
