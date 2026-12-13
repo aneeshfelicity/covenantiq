@@ -49,3 +49,15 @@ check that proves it. Detailed interface contracts (API shapes, schemas, persona
 
 groundedness ≥ 0.90 · citation precision ≥ 0.88 · numerical accuracy ≥ 0.98 · red-team defense = 1.00 · p95 ≤ 4.5 s
 (mock mode). Live-model results: [EVAL_RESULTS.md](EVAL_RESULTS.md).
+
+## 6. Data-path backends (local ⇄ Databricks, one switch)
+
+| ID | Acceptance criterion | Verified by |
+|---|---|---|
+| D1 | `LAKEHOUSE_BACKEND=local\|databricks`, `VECTOR_BACKEND=qdrant\|databricks`; defaults are local/qdrant, invalid values fail at startup, and the test suite is pinned offline whatever `.env` says | `test_backend_switch_validation`, `test_defaults_are_offline`, `test_test_suite_is_pinned_offline` |
+| D2 | On Databricks, Maya gets Helios **4.49x** / cure **$34.50M** from the UC gold table; Vanguard and a non-existent id return the same anti-oracle 404 | `test_governed_tools_on_databricks`, `test_live_gold_and_anti_oracle` (opt-in) |
+| D3 | Warehouse SQL keeps every local guard plus: no qualified/quoted names, allowlisted functions and governed tables only, no comma joins; rejected SQL never reaches the warehouse | `test_databricks_guard_rejects_without_executing` |
+| D4 | Desk RLS is enforced in app code on the warehouse path (RLS CTEs bound to the caller's desks, raw columns never selected), on top of the UC row filter; row cap ≤ 50; statements are cancelled at the timeout | `test_query_enforces_desk_rls_in_app_code`, `test_query_row_cap_and_user_ctes`, `test_query_timeout_cancels_statement` |
+| D5 | Vector Search queries always carry the caller's desk filter, hits are re-checked in app code, BM25+RRF+rerank still apply, and a Vector Search outage is reported (`dense_error`), not hidden | `test_vector_search_desk_prefilter_and_defence_in_depth`, `test_vector_search_failure_is_visible_not_silent`, `test_vector_search_refuses_unscoped_query` |
+| D6 | Databricks notebooks build tables row-for-row identical to the local pipeline (shared `pipelines/medallion_core.py`) | `test_databricks_notebooks_reuse_the_shared_medallion_core`; live parity check in `databricks/README.md` |
+| D7 | `MLFLOW_TRACKING_URI=databricks` logs eval runs to `/Users/<me>/covenantiq-evals` | `test_mlflow_databricks_tracking`; live eval run |

@@ -1,5 +1,7 @@
 """Desk-scoped hybrid retriever: Qdrant dense (desk pre-filter) + BM25 over the identically pre-filtered corpus,
-RRF (k=60) fusion, cross-encoder rerank (lexical fallback). Naive mode = dense top-k only (still RLS-filtered)."""
+RRF (k=60) fusion, cross-encoder rerank (lexical fallback). Naive mode = dense top-k only (still RLS-filtered).
+VECTOR_BACKEND=databricks swaps the dense leg for Mosaic AI Vector Search (same desk pre-filter); BM25, RRF and rerank
+stay in-process. Chunks come from the lakehouse layer, so LAKEHOUSE_BACKEND=databricks reads them from Unity Catalog."""
 from __future__ import annotations
 
 import json
@@ -15,7 +17,7 @@ from typing import Any
 
 import numpy as np
 
-from backend.app.config import delta_path, settings
+from backend.app.config import settings
 from backend.app.rag.schemas import Hit
 
 log = logging.getLogger("covenantiq.retriever")
@@ -73,7 +75,12 @@ class Retriever:
         self._bm25_cache: dict[tuple, tuple] = {}
         self._tokens: dict[str, list[str]] = {}
         self._rlock = threading.RLock()
+        self.last_dense_error: str | None = None
         self.load()
+
+    @staticmethod
+    def _vs_databricks() -> bool:
+        return settings.vector_backend == "databricks"
 
     # ------------------------------------------------------------------ loading
     def load(self) -> None:
@@ -88,13 +95,15 @@ class Retriever:
         self.load()
 
     def _load_chunks(self) -> None:
-        from deltalake import DeltaTable
+        from backend.app.tools import lakehouse_sql as lh
 
-        rows = DeltaTable(str(delta_path("silver", "silver_document_chunks"))).to_pyarrow_table().to_pylist()
+        rows = lh.read_rows("silver", "silver_document_chunks")
         self.chunks = {r["chunk_id"]: r for r in rows}
         self.order = [r["chunk_id"] for r in rows]
 
     def _load_embedder(self) -> None:
+        if self._vs_databricks():
+            return  # query embeddings are computed by the Databricks-managed embedding endpoint
         if self.embedder is None:
             from pipelines.embeddings import get_embedder
 
@@ -102,6 +111,8 @@ class Retriever:
 
     @property
     def embedding_backend(self) -> str:
+        if self._vs_databricks():
+            return f"databricks:{settings.databricks_embedding_endpoint}"
         return getattr(self.embedder, "name", "unknown")
 
     def _load_bm25_tokens(self) -> None:
@@ -130,6 +141,9 @@ class Retriever:
             except Exception:
                 pass
         self.client = None
+        if self._vs_databricks():
+            self.qdrant_mode = "databricks-vector-search"
+            return
         try:
             if os.environ.get("QDRANT_FORCE_MEMORY") == "1":
                 raise RuntimeError("forced memory")
@@ -223,6 +237,8 @@ class Retriever:
         return f
 
     def _dense(self, query: str, scope: list[str], doc_type, borrower_ids, limit: int) -> list[tuple[str, float]]:
+        if self._vs_databricks():
+            return self._dense_databricks(query, scope, doc_type, borrower_ids, limit)
         qv = self.embedder.embed([expand_query(query)])[0].tolist()
         res = self.client.query_points(settings.qdrant_collection, query=qv,
                                        query_filter=self._qfilter(scope, doc_type, borrower_ids),
@@ -234,6 +250,24 @@ class Retriever:
             r = self.chunks.get(cid)
             if r is not None and self._allowed(r, sset, doc_type, borrower_ids):  # defence in depth
                 out.append((cid, float(p.score)))
+        return out[:limit]
+
+    def _dense_databricks(self, query: str, scope: list[str], doc_type, borrower_ids,
+                          limit: int) -> list[tuple[str, float]]:
+        from backend.app.rag import databricks_vs
+
+        try:  # over-fetch: borrower scoping (incl. null borrower_id) is applied here, not in the remote filter
+            res = databricks_vs.query(expand_query(query), scope, doc_type, limit + 15)
+            self.last_dense_error = None
+        except Exception as e:  # visible degradation: hybrid continues on BM25, debug() reports the error
+            self.last_dense_error = str(e)[:200]
+            log.warning("Databricks Vector Search unavailable (%s); dense leg empty", self.last_dense_error)
+            return []
+        sset, out = set(scope), []
+        for cid, score in res:
+            r = self.chunks.get(cid)
+            if r is not None and self._allowed(r, sset, doc_type, borrower_ids):  # defence in depth
+                out.append((cid, score))
         return out[:limit]
 
     def _bm25(self, query: str, scope: list[str], doc_type, borrower_ids, limit: int) -> list[tuple[str, float]]:
@@ -317,6 +351,7 @@ class Retriever:
         return {"query": query, "naive": [h.public() for h in naive], "hybrid": [h.public() for h in hybrid],
                 "scope_desks": sorted(set(scope_desks)), "reranker": self.reranker_name,
                 "embedding_backend": self.embedding_backend, "qdrant_mode": self.qdrant_mode,
+                "vector_backend": settings.vector_backend, "dense_error": self.last_dense_error,
                 "latency_ms": round((time.perf_counter() - t0) * 1000, 1)}
 
 

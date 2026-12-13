@@ -220,3 +220,54 @@ def test_user_query_pii_is_scrubbed_before_audit():
                                     trace_id="trace-test-pii-scrub")
     row = db.fetchone("SELECT * FROM audit_logs WHERE trace_id=?", ("trace-test-pii-scrub",))
     assert row and "123-45-6789" not in row["resource"] and "[REDACTED_SSN]" in row["resource"]
+
+
+# --- Bug 21: Databricks notebooks re-implemented the pipeline and drifted (missing silver tables / AML flag) -
+def test_databricks_notebooks_reuse_the_shared_medallion_core():
+    from pathlib import Path
+
+    nb = Path(__file__).resolve().parents[1] / "databricks" / "notebooks"
+    silver, gold = (nb / "02_silver_transform_chunk.py").read_text(), (nb / "03_gold_covenant_mart.py").read_text()
+    assert "from pipelines.medallion_core import" in silver and "from pipelines.medallion_core import" in gold
+    for t in ("silver_document_chunks", "silver_borrower_master", "silver_borrower_financials", "silver_covenant_rules"):
+        assert t in silver
+    import pipelines.medallion_runner as mr
+    from pipelines import medallion_core as core
+
+    assert mr.process_document is core.process_document  # local runner uses the very same transforms
+
+
+# --- Bug 22: Auto Loader inferred JSON feeds as strings, so bool("false") flagged accordion_available True -----
+def test_bronze_auto_loader_keeps_json_types():
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[1] / "databricks" / "notebooks" / "01_bronze_ingest.py").read_text()
+    assert '"cloudFiles.inferColumnTypes", "true"' in src
+
+
+# --- Bug 23: a developer .env with LAKEHOUSE_BACKEND=databricks made the offline suite call the workspace --------
+def test_test_suite_is_pinned_offline():
+    from backend.app.config import settings
+
+    assert settings.lakehouse_backend == "local" and settings.vector_backend == "qdrant"
+    assert not settings.mlflow_tracking_uri
+
+
+# --- Bug 24: pre-commit secret scan did not recognise Databricks personal access tokens -----------------------
+def test_pre_commit_blocks_databricks_tokens():
+    import re
+    from pathlib import Path
+
+    hook = (Path(__file__).resolve().parents[1] / ".githooks" / "pre-commit").read_text()
+    pattern = re.search(r"grep -qE '([^']+)'", hook.split("# 2. Secret scan")[1]).group(1)
+    assert re.search(pattern, "+DATABRICKS_TOKEN=dapi" + "0123456789abcdef" * 2)
+
+
+# --- Bug 25: vector_search_sync gave up after 15 min while a new endpoint took ~25 min to provision ------------
+def test_vector_sync_waits_long_enough_and_fails_loudly():
+    import re
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[1] / "databricks" / "notebooks" / "04_vector_search_sync.py").read_text()
+    polls = int(re.search(r"for _ in range\((\d+)\):\n    st = ", src).group(1))
+    assert polls * 10 >= 45 * 60 and "raise RuntimeError" in src
