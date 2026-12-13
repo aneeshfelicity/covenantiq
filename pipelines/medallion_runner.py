@@ -7,7 +7,6 @@ import pickle
 import re
 import time
 import warnings
-from datetime import UTC, date, datetime
 from pathlib import Path
 
 import numpy as np
@@ -15,29 +14,29 @@ import pyarrow as pa
 from deltalake import DeltaTable, write_deltalake
 
 from backend.app.config import delta_path, settings
-from backend.app.tools.covenant_math import evaluate_covenants, to_jsonable
-from pipelines.chunker import chunk_markdown
 from pipelines.embeddings import get_embedder
-from pipelines.injection_scanner import scan
-from pipelines.pii_scrubber import mask_tin, scrub
+from pipelines.medallion_core import (  # noqa: F401  (re-exported for callers)
+    ALL_DESKS,
+    AS_OF,
+    FISCAL_PERIOD,
+    INJECTION_FLAG_THRESHOLD,
+    ROLES,
+    gold_entitlement_rows,
+    gold_status_rows,
+    process_document,
+    silver_chunks,
+    silver_financials,
+    silver_master,
+)
+from pipelines.medallion_core import doc_meta as _doc_meta  # noqa: F401
+from pipelines.medallion_core import now_iso as _now
 
 warnings.filterwarnings("ignore", message="Payload indexes have no effect")
-FISCAL_PERIOD = "Q3 FY2026"
-AS_OF = date(2026, 9, 30)
-INJECTION_FLAG_THRESHOLD = 0.5
-ROLES = {"ANALYST_ENERGY": ["ENERGY_INFRA"], "ANALYST_HEALTHCARE": ["HEALTHCARE_LIFE_SCI"],
-         "COMPLIANCE_2LOD": ["ENERGY_INFRA", "TRANSPORT_SUPPLY", "HEALTHCARE_LIFE_SCI", "TECH_SEMICONDUCTORS"],
-         "CREDIT_COMMITTEE_APPROVER": ["ENERGY_INFRA", "TRANSPORT_SUPPLY", "HEALTHCARE_LIFE_SCI", "TECH_SEMICONDUCTORS"]}
-ALL_DESKS = ROLES["COMPLIANCE_2LOD"]
 _TOK = re.compile(r"[a-z0-9]+(?:\.[0-9]+)*")
 
 
 def bm25_tokenize(text: str) -> list[str]:
     return _TOK.findall(text.lower())
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def _read_json(p: Path):
@@ -59,30 +58,6 @@ def write_table(layer: str, table: str, rows: list[dict]) -> int:
 
 def read_table(layer: str, table: str) -> list[dict]:
     return DeltaTable(str(delta_path(layer, table))).to_pyarrow_table().to_pylist()
-
-
-def _doc_meta(stem: str, borrowers: dict) -> tuple[str, str, str | None]:
-    if stem.startswith("POL-"):
-        return "GLOBAL_POLICY", "POLICY", None
-    bid = stem.split("_")[0]
-    dt = "CREDIT_AGREEMENT" if "credit_agreement" in stem else "BORROWER_FILING"
-    return borrowers[bid]["desk_code"], dt, bid
-
-
-def process_document(doc_id: str, raw_text: str, desk_code: str, doc_type: str, borrower_id: str | None,
-                     source_file: str | None = None) -> list[dict]:
-    """Silver transform: chunk -> injection scan/sanitize -> PII scrub."""
-    out = []
-    for c in chunk_markdown(raw_text, doc_id):
-        sc = scan(c["text"])
-        text, n_pii = scrub(sc["sanitized_text"])
-        c.update(text=text, borrower_id=borrower_id, desk_code=desk_code, doc_type=doc_type,
-                 pii_redactions=n_pii, injection_risk=float(sc["risk_score"]),
-                 injection_flagged=sc["risk_score"] >= INJECTION_FLAG_THRESHOLD,
-                 injection_findings=json.dumps([f["type"] for f in sc["findings"]]),
-                 source_file=source_file or f"{doc_id}.md", fiscal_period=FISCAL_PERIOD)
-        out.append(c)
-    return out
 
 
 def build_indexes(chunks: list[dict] | None = None, verbose: bool = False) -> dict:
@@ -154,28 +129,9 @@ def run_silver() -> dict:
     watch = _read_json(settings.raw_feeds / "aml_watchlist.json")
     bdocs = read_table("bronze", "bronze_documents")
 
-    chunks: list[dict] = []
-    for d in bdocs:
-        desk, dtype, bid = _doc_meta(d["doc_id"], loans)
-        chunks += process_document(d["doc_id"], d["raw_text"], desk, dtype, bid, d["filename"])
-
-    master = []
-    for bid, r in loans.items():
-        text = " ".join(d["raw_text"] for d in bdocs if d["doc_id"].startswith(bid)).lower()
-        hits = [w["entity_name"] for w in watch if w.get("related_borrower_id") == bid
-                and w["status"] == "ACTIVE_HIT" and w["entity_name"].lower() in text]
-        master.append({
-            "borrower_id": bid, "legal_name": r["legal_name"], "desk_code": r["desk_code"], "sector": r["sector"],
-            "facility_name": r["facility_name"], "facility_size_m": float(r["facility_size_m"]),
-            "smbc_commitment_m": float(r["smbc_commitment_m"]), "smbc_role": r["smbc_role"],
-            "guarantor_name": r["guarantor_name"], "guarantor_tin_masked": mask_tin(r["guarantor_tin"]),
-            "signatory_name": r["signatory_name"], "signatory_email_redacted": scrub(r["signatory_email"])[0],
-            "signatory_phone_redacted": scrub(r["signatory_phone"])[0],
-            "operating_account_redacted": scrub(r["operating_account_number"])[0],
-            "internal_rating": r["internal_rating"], "maturity_date": r["maturity_date"],
-            "accordion_available": bool(r["accordion_available"]),
-            "aml_watchlist_flag": bool(hits), "aml_watchlist_entities": json.dumps(hits)})
-    fin_rows = [{**{k: v for k, v in f.items()}, **{c: float(f[c]) for c in f if c.endswith("_m")}} for f in fins]
+    chunks = silver_chunks(bdocs, loans)
+    master = silver_master(loans, bdocs, watch)
+    fin_rows = silver_financials(fins)
     v = {
         "silver_borrower_master": write_table("silver", "silver_borrower_master", master),
         "silver_borrower_financials": write_table("silver", "silver_borrower_financials", fin_rows),
@@ -188,34 +144,8 @@ def run_silver() -> dict:
 def run_gold() -> dict:
     master = {r["borrower_id"]: r for r in read_table("silver", "silver_borrower_master")}
     fins = {r["borrower_id"]: r for r in read_table("silver", "silver_borrower_financials")}
-    rules = read_table("silver", "silver_covenant_rules")
-    rows = []
-    for bid, m in master.items():
-        f = fins[bid]
-        res = evaluate_covenants(f, [r for r in rules if r["borrower_id"] == bid], AS_OF, aml_flag=m["aml_watchlist_flag"])
-        res = to_jsonable(res)
-        ra, nl = res["ratios"], next((c for c in res["checks"] if c["metric"] == "net_leverage"), None)
-        ns = res["next_stepdown"] or {}
-        rows.append({
-            "borrower_id": bid, "legal_name": m["legal_name"], "desk_code": m["desk_code"], "sector": m["sector"],
-            "fiscal_period": FISCAL_PERIOD, "as_of_date": AS_OF.isoformat(), "smbc_commitment_m": m["smbc_commitment_m"],
-            "total_debt_m": f["total_debt_m"], "cash_m": f["cash_m"], "ebitda_m": f["ebitda_m"], "net_debt_m": ra["net_debt"],
-            "net_leverage": ra["net_leverage"], "interest_coverage": ra["interest_coverage"],
-            "liquidity": ra["liquidity"], "dscr": ra["dscr"],
-            "net_leverage_cap": nl["threshold"] if nl else None, "net_leverage_headroom": nl["headroom"] if nl else None,
-            "status": res["status"], "equity_cure_required_m": res["equity_cure_required"],
-            "next_stepdown_date": ns.get("date"), "next_stepdown_cap": ns.get("cap"),
-            "projected_net_leverage": ns.get("projected_net_leverage"), "projected_headroom": ns.get("projected_headroom"),
-            "projected_breach": bool(ns.get("projected_breach", False)), "aml_flag": m["aml_watchlist_flag"],
-            "requires_hitl_escalation": res["requires_hitl_escalation"], "checks_json": json.dumps(res["checks"]),
-            "computed_at": _now()})
-    ent = []
-    for role, desks in ROLES.items():
-        for desk in ALL_DESKS + ["GLOBAL_POLICY"]:
-            ok = desk in desks or desk == "GLOBAL_POLICY"
-            ent.append({"role": role, "desk_code": desk, "can_read": ok,
-                        "can_approve_hitl": role == "CREDIT_COMMITTEE_APPROVER", "max_rows_per_query": 50,
-                        "pii_unmasked": False})
+    rows = gold_status_rows(master, fins, read_table("silver", "silver_covenant_rules"))
+    ent = gold_entitlement_rows()
     return {"gold_borrower_covenant_status": write_table("gold", "gold_borrower_covenant_status", rows),
             "gold_rls_desk_entitlements": write_table("gold", "gold_rls_desk_entitlements", ent)}
 
