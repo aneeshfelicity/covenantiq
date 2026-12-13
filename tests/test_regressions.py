@@ -261,3 +261,13 @@ def test_pre_commit_blocks_databricks_tokens():
     hook = (Path(__file__).resolve().parents[1] / ".githooks" / "pre-commit").read_text()
     pattern = re.search(r"grep -qE '([^']+)'", hook.split("# 2. Secret scan")[1]).group(1)
     assert re.search(pattern, "+DATABRICKS_TOKEN=dapi" + "0123456789abcdef" * 2)
+
+
+# --- Bug 25: vector_search_sync gave up after 15 min while a new endpoint took ~25 min to provision ------------
+def test_vector_sync_waits_long_enough_and_fails_loudly():
+    import re
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[1] / "databricks" / "notebooks" / "04_vector_search_sync.py").read_text()
+    polls = int(re.search(r"for _ in range\((\d+)\):\n    st = ", src).group(1))
+    assert polls * 10 >= 45 * 60 and "raise RuntimeError" in src

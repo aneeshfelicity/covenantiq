@@ -48,12 +48,15 @@ else:
         time.sleep(10)
     w.vector_search_indexes.sync_index(INDEX)
 
-for _ in range(90):
+# A brand-new endpoint can take ~25 min to provision on Free Edition before the first index snapshot exists.
+for _ in range(270):
     st = w.vector_search_indexes.get_index(INDEX).status
     if st.ready and (st.indexed_row_count or 0) > 0:
         break
     time.sleep(10)
 print("index", INDEX, "ready:", st.ready, "rows:", st.indexed_row_count, st.message)
+if not st.ready:
+    raise RuntimeError(f"Vector index {INDEX} not ready after 45 min: {st.detailed_state} {st.message}")
 
 # COMMAND ----------
 # Hybrid (dense + keyword) query with a desk entitlement pre-filter (what the app does per persona)
