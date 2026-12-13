@@ -80,6 +80,8 @@ automated check, and every bug found gets a regression test.
 | [docs/CONTRACTS.md](docs/CONTRACTS.md) | Interface contracts (API, schemas, personas) used to build modules in parallel |
 | [docs/EVAL_RESULTS.md](docs/EVAL_RESULTS.md) | Live Claude vs deterministic eval results and the retrieval A/B |
 | [docs/RETROSPECTIVE.md](docs/RETROSPECTIVE.md) | Real defects found by evals, live runs and independent review, with root causes and prevention |
+| [docs/TECHNICAL_DOCUMENTATION.md](docs/TECHNICAL_DOCUMENTATION.md) | Architecture, data platform, agent, API reference, security model, evals, deployment path |
+| [docs/DEMO_WALKTHROUGH.md](docs/DEMO_WALKTHROUGH.md) | Click-by-click demo guide with exact questions, expected numbers and troubleshooting |
 
 ## Demo personas
 
