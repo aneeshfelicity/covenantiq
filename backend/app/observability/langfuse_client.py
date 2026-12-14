@@ -93,11 +93,20 @@ def span(name: str, trace_id: str | None = None, as_type: str = "span", input: A
 @contextlib.contextmanager
 def trace(name: str, trace_id: str | None = None, user_id: str | None = None, session_id: str | None = None,
           input: Any = None, metadata: dict | None = None) -> Iterator[Any]:
-    with span(name, trace_id=trace_id, input=input, metadata=metadata) as s:
+    """Root span whose trace name, user and session propagate to every child span.
+
+    Langfuse SDK v5 removed span.update_trace(); trace-level attributes are set with propagate_attributes(),
+    which must wrap span creation so the root and all children carry them.
+    """
+    attrs: Any = contextlib.nullcontext()
+    if init() is not None:
         try:
-            s.update_trace(user_id=user_id, session_id=session_id, name=name, input=input, metadata=metadata)
-        except Exception:
-            pass
+            from langfuse import propagate_attributes
+
+            attrs = propagate_attributes(trace_name=name, user_id=user_id, session_id=session_id)
+        except Exception as e:  # pragma: no cover
+            log.debug("langfuse propagate_attributes failed: %s", e)
+    with attrs, span(name, trace_id=trace_id, input=input, metadata=metadata) as s:
         yield s
 
 

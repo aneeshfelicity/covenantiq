@@ -315,3 +315,26 @@ def test_eval_scores_attach_to_the_graded_trace():
     names = {s[0][1] for s in scores}
     assert {"groundedness", "numerical_accuracy", "eval_passed"} <= names
     assert any("SCORE: 0.95" in s[3] for s in scores if s[0][1] == "groundedness")
+
+
+def test_langfuse_trace_sets_name_user_and_session(monkeypatch):
+    """Regression: span.update_trace() no longer exists in Langfuse SDK v5, so traces had no name/user/session."""
+    import contextlib
+
+    import langfuse
+
+    from backend.app.observability import langfuse_client as lf
+
+    seen = {}
+
+    @contextlib.contextmanager
+    def fake_propagate(**kw):
+        seen.update(kw)
+        yield
+
+    monkeypatch.setattr(langfuse, "propagate_attributes", fake_propagate)
+    monkeypatch.setattr(lf, "init", lambda: object())
+    monkeypatch.setattr(lf, "span", lambda *a, **k: contextlib.nullcontext(lf._NoopSpan()))
+    with lf.trace("covenantiq.chat_turn", user_id="maya", session_id="thr-1") as s:
+        assert s is not None
+    assert seen == {"trace_name": "covenantiq.chat_turn", "user_id": "maya", "session_id": "thr-1"}

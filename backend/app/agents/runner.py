@@ -60,7 +60,7 @@ async def stream_turn(query: str, user: UserContext, thread_id: str | None = Non
     cost, model, cache_hit, interrupt_payload = 0.0, None, False, None
     try:
         with lf.trace("covenantiq.chat_turn", trace_id=trace_id, user_id=user.user_id, session_id=thread_id,
-                      input={"query": scrub_for_egress(query), "ab_config": ab}):
+                      input={"query": scrub_for_egress(query), "ab_config": ab}) as root:
             graph = await get_graph()
             step += 1
             yield "trajectory", {"step": step, "node": "guard_and_router", "label": NODE_LABELS["guard_and_router"],
@@ -112,6 +112,11 @@ async def stream_turn(query: str, user: UserContext, thread_id: str | None = Non
             db.audit(user, "chat.turn", intent, {"thread_id": thread_id, "verdict": vals.get("grounding_verdict"),
                                                  "blocked": blocked, "latency_ms": latency,
                                                  "hitl": (interrupt_payload or {}).get("approval_id")}, trace_id)
+            try:  # record the final answer on the root span so the trace shows its output
+                root.update(output={"answer": final, "intent": intent, "blocked": blocked,
+                                    "verdict": vals.get("grounding_verdict")})
+            except Exception:  # noqa: BLE001,S110
+                pass
             yield "done", {
                 "thread_id": thread_id, "trace_id": trace_id, "langfuse_url": lf.trace_url(trace_id),
                 "latency_ms": latency, "cost_usd": round(cost, 6), "cache_hit": cache_hit, "model": model,
