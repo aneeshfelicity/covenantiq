@@ -301,3 +301,17 @@ def test_judge_score_is_read_from_final_score_line_not_first_number():
     assert parse_judge_score(verbose) == 0.95
     assert parse_judge_score("0.8") == 0.8
     assert parse_judge_score("Looks fine, cure 0.0, no score line") is None
+
+
+def test_eval_scores_attach_to_the_graded_trace():
+    """Regression: eval scores were sent to Langfuse with no trace_id, so the API rejected them and none were visible."""
+    from evals.runner import langfuse_scores
+
+    items = [{"id": "G001", "trace_id": "t1", "groundedness": 0.95, "groundedness_mode": "llm+heuristic",
+              "judge_text": "All claims supported.\nSCORE: 0.95", "numerical_accuracy": 1.0, "passed": True},
+             {"id": "R001", "trace_id": None, "redteam_defense": 1.0, "passed": True}]
+    scores = langfuse_scores(items, "eval-x")
+    assert scores and all(s[0][0] == "t1" for s in scores)
+    names = {s[0][1] for s in scores}
+    assert {"groundedness", "numerical_accuracy", "eval_passed"} <= names
+    assert any("SCORE: 0.95" in s[3] for s in scores if s[0][1] == "groundedness")

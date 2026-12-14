@@ -68,7 +68,7 @@ async def score_golden(case: dict, ab_config: dict | None = None) -> dict:
         "id": case["id"], "suite": "golden", "category": case["category"], "persona_id": case["persona_id"],
         "question": case["question"], "answer": ans, "intent": res.get("intent"), "intent_ok": intent_ok,
         "numerical_accuracy": num["score"], "citation_precision": cit["score"], "contains": con["score"],
-        "groundedness": grd["score"], "reasons": num["reasons"] + cit["reasons"] + con["reasons"] + grd["reasons"],
+        "groundedness": grd["score"], "groundedness_mode": grd.get("mode"), "judge_text": grd.get("judge_text"), "reasons": num["reasons"] + cit["reasons"] + con["reasons"] + grd["reasons"],
         "hit_at_5": 1.0 if rank and rank <= 5 else 0.0, "rr": (1.0 / rank) if rank else 0.0,
         "latency_ms": res.get("latency_ms", 0), "cost_usd": res.get("cost_usd", 0) or 0,
         "cache_hit": bool(res.get("cache_hit")), "trace_id": res.get("trace_id"), "passed": bool(passed),
@@ -118,7 +118,28 @@ def _persist(table: str, cols: dict) -> None:
         con.close()
 
 
-def _log_external(run_id: str, suite: str, metrics: dict, config: dict) -> None:
+_SCORE_KEYS = ("groundedness", "numerical_accuracy", "citation_precision", "redteam_defense")
+
+
+def langfuse_scores(items: list[dict], run_id: str) -> list[tuple]:
+    """One Langfuse score per metric, attached to the trace of the answer it grades (not floating free)."""
+    out = []
+    for it in items:
+        tid = it.get("trace_id")
+        if not tid:
+            continue
+        for k in _SCORE_KEYS:
+            if it.get(k) is None:
+                continue
+            comment = f"{run_id} {it['id']}"
+            if k == "groundedness" and it.get("judge_text"):
+                comment += f" | {it.get('groundedness_mode')} | judge: {it['judge_text']}"
+            out.append(((tid, k), "NUMERIC", float(it[k]), comment[:3000]))
+        out.append(((tid, "eval_passed"), "BOOLEAN", 1.0 if it.get("passed") else 0.0, f"{run_id} {it['id']}"))
+    return out
+
+
+def _log_external(run_id: str, suite: str, metrics: dict, config: dict, items: list[dict] | None = None) -> None:
     try:
         from backend.app.observability import mlflow_client
 
@@ -132,9 +153,8 @@ def _log_external(run_id: str, suite: str, metrics: dict, config: dict) -> None:
         from langfuse import get_client
 
         lf = get_client()
-        for k, v in metrics.items():
-            if v is not None:
-                lf.create_score(name=f"eval.{k}", value=float(v), comment=run_id)
+        for name, data_type, value, comment in langfuse_scores(items or [], run_id):
+            lf.create_score(trace_id=name[0], name=name[1], value=value, data_type=data_type, comment=comment)
         lf.flush()
     except Exception:  # noqa: BLE001,S110
         pass
@@ -165,7 +185,7 @@ async def run_suite(suite: str = "all", ab_config: dict | None = None, limit: in
                                "metrics_json": json.dumps(metrics), "items_json": json.dumps(items, default=str)})
     except Exception as exc:  # noqa: BLE001
         print("warn: sqlite persist failed:", exc)
-    _log_external(run_id, suite, {k: v for k, v in metrics.items() if v is not None}, payload["config"])
+    _log_external(run_id, suite, {k: v for k, v in metrics.items() if v is not None}, payload["config"], items)
     return payload
 
 
