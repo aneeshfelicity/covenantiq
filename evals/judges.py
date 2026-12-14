@@ -181,7 +181,8 @@ def groundedness(result: dict, chunk_texts: list[str] | None = None) -> dict:
         from backend.app.config import settings
 
         coro = complete([{"role": "user", "content": prompt}], model_alias=settings.judge_model_alias,
-                        use_cache=False, name="llm_judge")
+                        use_cache=False, name="llm_judge",
+                        trace=result.get("trace_id"))  # nest the judge inside the graded answer's trace
         # The eval runner already owns an event loop, so run the judge call on its own loop in a worker thread.
         with ThreadPoolExecutor(max_workers=1) as pool:
             out = pool.submit(asyncio.run, coro).result(timeout=180)
@@ -191,7 +192,8 @@ def groundedness(result: dict, chunk_texts: list[str] | None = None) -> dict:
         llm = parse_judge_score(text)
         if llm is not None:
             return {"score": round(min(llm, 1.0) * 0.5 + base["score"] * 0.5, 4), "reasons": [f"llm={llm}", *base["reasons"]], "mode": "llm+heuristic",
-                    "judge_model": out.get("model") if isinstance(out, dict) else None}
+                    "judge_model": out.get("model") if isinstance(out, dict) else None,
+                    "judge_text": text.strip()[-800:]}
     except Exception as exc:  # noqa: BLE001
         base["reasons"].append(f"llm judge unavailable: {type(exc).__name__}")
     return base
